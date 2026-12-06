@@ -1,0 +1,8 @@
+{
+  "meta": {
+    "title": "Spend",
+    "description": "Spending analytics across sessions, models, projects and operations: USD by provider rates, cache share, overhead and the most expensive turns. Computed from session logs and refreshed once a minute.",
+    "detail": "docs/DETAIL.md"
+  },
+  "panel": "Spend"
+}

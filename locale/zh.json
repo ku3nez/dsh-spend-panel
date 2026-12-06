@@ -1,0 +1,8 @@
+{
+  "meta": {
+    "title": "支出",
+    "description": "按会话、模型、项目和操作分析 DeepSeek Harness 的花费：按提供商价格计算 USD，展示缓存占比、开销和最贵的轮次。数据来自会话日志，每分钟刷新一次。",
+    "detail": "docs/DETAIL.zh.md"
+  },
+  "panel": "支出"
+}

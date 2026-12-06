@@ -1,0 +1,6 @@
+# Host half: serves the cached report on /plugins/spend-panel/data.
+# The Client half is loaded from the same package (dsh.client in package.json)
+# and adds the "Расходы" page to the sidebar.
+- insert:
+    - id: spend-panel
+      name: 'dsh-spend-panel'
