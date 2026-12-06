@@ -35,5 +35,13 @@
   },
   "scripts": {
     "check": "bash scripts/check.sh"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ku3nez/dsh-spend-panel.git"
+  },
+  "homepage": "https://github.com/ku3nez/dsh-spend-panel#readme",
+  "bugs": {
+    "url": "https://github.com/ku3nez/dsh-spend-panel/issues"
   }
 }

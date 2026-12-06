@@ -59,6 +59,12 @@ GET /plugins/spend-panel/data?days=7[&project=…][&model=…][&refresh=1]
 
 ## Установка
 
+Пакет также доступен из Git:
+
+```bash
+dsh plugin --profile web add github:ku3nez/dsh-spend-panel
+```
+
 Плагин установлен в текущем профиле DSH; пункт «Расходы» уже есть в сайдбаре. Исходник —
 `/home/dsh/harnes/spend-panel`. После правки `client.js` достаточно перезагрузить страницу;
 после правки `index.js` нужен перезапуск хост-части DSH.
