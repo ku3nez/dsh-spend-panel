@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     const NS = 'spend-panel'
     const PANEL_ID = 'spend'
     const ENDPOINT = '/plugins/spend-panel/data'
-    const SUPPORT_URL = 'https://t.tb.ru/pm_short/1bSmCsUjIA5'
+    const SUPPORT_URL = 'https://web.tribute.tg/d/VLb'
     const REFRESH_MS = 60_000
     const RU = {
       panel: 'Расходы',
@@ -119,7 +119,7 @@ window.__ModuleLoader__.load({
       supportTitle: 'Поддержать автора',
       supportText: 'Если страница «Расходы» оказалась полезной — можно закинуть на миску токенов.',
       supportNote: 'Это личная поддержка, не оплата DSH или провайдера: на отчёт и цифры она не влияет.',
-      supportCta: 'Т-Банк ↗',
+      supportCta: 'Tribute ↗',
       unknown: '—',
       localeCode: "ru",
       tokensUnit: "ток.",
@@ -415,7 +415,7 @@ window.__ModuleLoader__.load({
       "supportTitle": "Support the author",
       "supportText": "If Spend is useful, you can leave a tip for the token bowl.",
       "supportNote": "This is a personal tip, not payment for DSH or a provider; it does not affect the report or numbers.",
-      "supportCta": "T-Bank ↗",
+      "supportCta": "Tribute ↗",
       "unknown": "—",
       "localeCode": "en",
       "tokensUnit": "tokens",
@@ -550,7 +550,7 @@ window.__ModuleLoader__.load({
       "supportTitle": "支持作者",
       "supportText": "如果「支出」对你有帮助，可以给 token 碗添点粮。",
       "supportNote": "这是个人支持，不是支付 DSH 或提供商费用，不影响报告和数据。",
-      "supportCta": "T-Bank ↗",
+      "supportCta": "Tribute ↗",
       "unknown": "—",
       "localeCode": "zh",
       "tokensUnit": "个 token",
