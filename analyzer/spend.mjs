@@ -155,6 +155,26 @@ const forsapi = await forsapiCatalog()
 const forsapiRates = new Map()
 
 /** Сверка с биллингом 4sapi: журнал сессий против /api/log/self (quota / 500000). Без токена — null. */
+/** Баланс DeepSeek по ключу (публичный /user/balance). История списаний API не отдаёт, поэтому
+ *  сверка — по снимкам: текущий баланс сравнивается с предыдущим снимком в кэше. Без ключа — null. */
+async function deepseekBalance() {
+  const key = secret('DEEPSEEK_API_KEY')
+  if (key === undefined) return null
+  try {
+    const response = await fetch('https://api.deepseek.com/user/balance', {
+      headers: { authorization: `Bearer ${key}`, accept: 'application/json' },
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok) return null
+    const payload = await response.json()
+    const info = payload.balance_infos?.find((b) => b.currency === 'USD') ?? payload.balance_infos?.[0]
+    if (info === undefined) return null
+    return { usd: Number(info.total_balance), at: Date.now() }
+  } catch {
+    return null
+  }
+}
+
 async function forsapiBilling() {
   const token = secret('FORSAPI_ACCESS_TOKEN')
   if (token === undefined) return null
@@ -939,12 +959,16 @@ const overhead = {
 
 const forsapiBill = await forsapiBilling()
 const forsapiJournal = byProvider.get('forsapi')
+const deepseekBill = await deepseekBalance()
+const deepseekJournal = [...byProvider].filter(([id]) => id.startsWith('deepseek')).reduce((sum, [, a]) => sum + a.cost, 0)
+const deepseekRecon = deepseekBill === null ? null : { provider: 'deepseek', balanceUsd: round(deepseekBill.usd, 6), journalUsd: round(deepseekJournal, 6), note: 'Баланс — снимок на момент запроса; история списаний API не отдаёт.' }
 const reconcile = forsapiBill === null || forsapiJournal === undefined
   ? null
   : { provider: 'forsapi', billingUsd: forsapiBill.usd, billingRequests: forsapiBill.requests, journalUsd: round(forsapiJournal.cost, 6), journalRequests: forsapiJournal.requests, diffUsd: round(forsapiBill.usd - forsapiJournal.cost, 6) }
 
 const report = {
   reconciliation: reconcile,
+  reconciliationDeepseek: deepseekRecon,
   version: 1,
   generatedAt: new Date().toISOString(),
   days,
