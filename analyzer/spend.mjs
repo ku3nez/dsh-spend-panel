@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Расход по сессиям DSH. Читает журналы $DSH_HOME/sessions/**/session.v4.jsonl.zstd
+// Расход по сессиям DSH. Читает журналы $DSH_HOME/sessions/ (по умолчанию ~/.dsh)**/session.v4.jsonl.zstd
 // (zstd-фреймы, склеенные в один файл) и считает каждый вызов по тарифу его провайдера:
 //   DeepSeek   — официальные цены с пиковым/ночным тарифом;
 //   TokenHarbor — каталог /v1/models (цена использования Pass/кошелька);
@@ -7,10 +7,11 @@
 // Модели и провайдеры без таблицы цен попадают в «без цены» и в деньги не входят.
 import { readFileSync, readdirSync, existsSync, statSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
+import { homedir } from 'node:os'
 import { zstdDecompressSync } from 'node:zlib'
 import { parseBillingExpr } from './billing-expr.mjs'
 
-const HOME = process.env.DSH_HOME || '/data/.dsh'
+const HOME = process.env.DSH_HOME || join(homedir(), '.dsh')
 const ROOT = join(HOME, 'sessions')
 const CATALOG = join(HOME, 'cache', 'spend-tokenharbor-prices.json')
 const CATALOG_TTL = 24 * 3600e3
@@ -255,7 +256,7 @@ const allTurns = []
 const sessionMeta = []
 const byModel = new Map()
 const detail = process.argv.includes('--detail')
-for (const ws of readdirSync(ROOT)) {
+for (const ws of existsSync(ROOT) ? readdirSync(ROOT) : []) {
   const wsDir = join(ROOT, ws)
   if (!statSync(wsDir).isDirectory()) continue
   for (const ses of readdirSync(wsDir)) {

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 ANALYZER="${SPEND_ANALYZER:-analyzer/spend.mjs}"
-export DSH_HOME="${DSH_HOME:-/data/.dsh}"
+export DSH_HOME="${DSH_HOME:-$HOME/.dsh}"
 
 node --check index.js
 node --check client.js

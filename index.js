@@ -10,6 +10,8 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 
 /** Exact route the Client half polls. */
 const ENDPOINT = '/plugins/spend-panel/data'
@@ -23,6 +25,11 @@ const MAX_BUFFER = 32 * 1024 * 1024
 const ALLOWED_DAYS = new Set([0, 7, 30, 90])
 
 const run = promisify(execFile)
+
+/** DSH data directory: DSH_HOME if set, otherwise ~/.dsh (no machine-specific default). */
+function dshHome() {
+  return process.env.DSH_HOME || join(homedir(), '.dsh')
+}
 
 /** Resolve provider keys through the Host credential seam; unconfigured refs are simply omitted. */
 async function resolveProviderEnv(credentials) {
@@ -58,7 +65,7 @@ export function apply(ctx) {
         run(process.execPath, [ANALYZER, '--json', ...args], {
           timeout: TIMEOUT_MS,
           maxBuffer: MAX_BUFFER,
-          env: { ...process.env, ...secretEnv, DSH_HOME: process.env.DSH_HOME ?? '/data/.dsh' },
+          env: { ...process.env, ...secretEnv, DSH_HOME: dshHome() },
         }),
       )
       .then(({ stdout }) => {
