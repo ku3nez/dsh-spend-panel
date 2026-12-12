@@ -51,15 +51,9 @@ function isPeak(time) {
   return PEAK_HOURS.some(([from, to]) => hour >= from && hour < to)
 }
 
-/** Ключ провайдера: сначала из окружения (плагин передаёт его из ctx.credentials), затем из .credentials.yaml. */
+/** Ключ провайдера из окружения. Его передаёт плагин через ctx.credentials; файл DSH анализатор не читает. */
 function secret(name) {
-  if (process.env[name]) return process.env[name]
-  try {
-    const yaml = readFileSync(join(HOME, '.credentials.yaml'), 'utf8')
-    return yaml.match(new RegExp(`^\\s*${name}:\\s*(\\S+)\\s*$`, 'm'))?.[1]
-  } catch {
-    return undefined
-  }
+  return process.env[name] || undefined
 }
 
 /** Цены TokenHarbor из каталога /v1/models, кэш на сутки. */
