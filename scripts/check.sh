@@ -3,12 +3,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-ANALYZER="${SPEND_ANALYZER:-/data/.dsh/bin/spend.mjs}"
+ANALYZER="${SPEND_ANALYZER:-analyzer/spend.mjs}"
 export DSH_HOME="${DSH_HOME:-/data/.dsh}"
 
 node --check index.js
 node --check client.js
 node --check "$ANALYZER"
+node --check analyzer/billing-expr.mjs
+node analyzer/test/billing-expr.test.mjs
 
 node --input-type=module -e "
 import('./index.js').then((m) => {

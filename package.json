@@ -19,7 +19,9 @@
     "docs",
     "icon.svg",
     "README.md",
-    "scripts/check.sh"
+    "scripts/check.sh",
+    "analyzer/spend.mjs",
+    "analyzer/billing-expr.mjs"
   ],
   "dsh": {
     "bundle": {

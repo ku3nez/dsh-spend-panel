@@ -2,19 +2,19 @@
  * Host half of the spend-panel bundle.
  *
  * The panel shows money, tokens and per-operation detail for Session logs.
- * All pricing and log parsing stay in /data/.dsh/bin/spend.mjs so the panel,
- * the text report and the `spend` skill cannot drift apart: this plugin only
- * runs that analyzer in its `--json` mode and caches the reply.
+ * All pricing and log parsing live in analyzer/spend.mjs inside this package: this
+ * plugin only runs that analyzer in its `--json` mode and caches the reply.
  *
  * The route returns aggregates, never raw events, credentials or paths.
  */
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
 
 /** Exact route the Client half polls. */
 const ENDPOINT = '/plugins/spend-panel/data'
 /** The single source of truth for prices and log parsing. */
-const ANALYZER = '/data/.dsh/bin/spend.mjs'
+const ANALYZER = process.env.SPEND_ANALYZER ?? fileURLToPath(new URL('./analyzer/spend.mjs', import.meta.url))
 /** The page polls once a minute; ?refresh=1 bypasses the cache. */
 const CACHE_MS = 60_000
 const TIMEOUT_MS = 45_000
