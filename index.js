@@ -37,7 +37,7 @@ async function resolveProviderEnv(credentials) {
 export const inject = ['webServer', 'credentials']
 
 /** Provider keys the analyzer needs; resolved per run from ctx.credentials, never stored or returned. */
-const PROVIDER_REFS = ['TOKENHARBOR_API_KEY', 'TOKENHARBOR_FREE_API_KEY']
+const PROVIDER_REFS = ['TOKENHARBOR_API_KEY', 'TOKENHARBOR_FREE_API_KEY', 'DEEPSEEK_API_KEY', 'FORSAPI_ACCESS_TOKEN']
 
 export function apply(ctx) {
   const webServer = ctx.webServer
