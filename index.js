@@ -92,23 +92,10 @@ export function apply(ctx) {
         return
       }
 
-      // The same browser cookie and Host/Origin fence as the API bridge:
-      // spending history is not readable by an unauthenticated peer.
-      let rejection
-      const connection = ctx.get('connection')
-      if (connection === undefined) rejection = 404
-      else {
-        try {
-          rejection = connection.requestRejection({ headers: req.headers })
-        } catch {
-          rejection = 403
-        }
-      }
-      if (rejection !== undefined) {
-        res.writeHead(rejection, { 'cache-control': 'no-store' }).end()
-        return
-      }
-
+      // 0.3.0: the web server admits the request itself (WebRoute.auth defaults
+      // to required; Connection applies the same Host/Origin fence and browser
+      // cookie check as the API bridge), so spending history is not readable by
+      // an unauthenticated peer. The old connection.requestRejection is gone.
       const url = new URL(req.url ?? ENDPOINT, 'http://localhost')
       const days = Number(url.searchParams.get('days') ?? 7)
       if (!ALLOWED_DAYS.has(days)) {
