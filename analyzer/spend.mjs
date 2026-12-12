@@ -16,35 +16,13 @@ const ROOT = join(HOME, 'sessions')
 const CATALOG = join(HOME, 'cache', 'spend-tokenharbor-prices.json')
 const CATALOG_TTL = 24 * 3600e3
 
-// ---- DeepSeek: $ за 1M токенов. Пик — 01:00–04:00 и 06:00–10:00 UTC по будням,
-// остальное (и выходные) вдвое дешевле. Китайские праздники не учтены.
-const DEEPSEEK = {
-  'deepseek-flash': {
-    peak: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
-    offPeak: { input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0 },
-  },
-  'deepseek-v4-flash': {
-    peak: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
-    offPeak: { input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0 },
-  },
-  'deepseek-v4-flash-vision-exp': {
-    peak: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
-    offPeak: { input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0 },
-  },
-  'deepseek-v4-pro': {
-    peak: { input: 1.32, output: 3.96, cacheRead: 0.044, cacheWrite: 0 },
-    offPeak: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0 },
-  },
-}
-const DEFAULT_MODEL = 'deepseek-flash'
-const PEAK_HOURS = [[1, 4], [6, 10]]
+// Публичные тарифы DeepSeek и Google ($ за 1M токенов) — в prices/deepseek-google.json (дата и источник внутри).
+const PRICES = JSON.parse(readFileSync(new URL('./prices/deepseek-google.json', import.meta.url), 'utf8'))
+const DEEPSEEK = PRICES.deepseek.models
+const DEFAULT_MODEL = PRICES.deepseek.defaultModel
+const PEAK_HOURS = PRICES.deepseek.peakHours
+const GOOGLE = PRICES.google.models
 
-// ---- Google: стандартный платный прайс Gemini, $ за 1M токенов.
-const GOOGLE = {
-  'gemini-3.5-flash-lite': { input: 0.3, output: 2.5, cacheRead: 0.03 },
-  'gemini-4-hydrogen': { input: 1.5, output: 7.5, cacheRead: 0.075 },
-  'gemini-pro-latest': { input: 2.0, output: 12.0, cacheRead: 0.2 },
-}
 
 /** Тариф 4sapi в $ за 1M: quota(p,c,cr) линейна внутри тарифа, поэтому берём единичные векторы. */
 function forsapiRate(model, expr, time) {
