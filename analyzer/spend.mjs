@@ -153,6 +153,32 @@ async function forsapiCatalog() {
 const forsapi = await forsapiCatalog()
 const forsapiRates = new Map()
 
+/** Сверка с биллингом 4sapi: журнал сессий против /api/log/self (quota / 500000). Без токена — null. */
+async function forsapiBilling() {
+  const token = secret('FORSAPI_ACCESS_TOKEN')
+  if (token === undefined) return null
+  try {
+    const items = []
+    for (let page = 1; page <= 50; page += 1) {
+      const response = await fetch(`https://4sapi.org/api/log/self?p=${page}&page_size=100`, {
+        headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+        signal: AbortSignal.timeout(20_000),
+      })
+      if (!response.ok) return null
+      const payload = await response.json()
+      const batch = payload.data?.items ?? []
+      items.push(...batch)
+      if (batch.length < 100) break
+    }
+    const rows = new Map()
+    for (const row of items) if (row.type === 2) rows.set(row.id, row)
+    const usd = [...rows.values()].reduce((sum, row) => sum + row.quota, 0) / 500000
+    return { usd: round(usd, 6), requests: rows.size }
+  } catch {
+    return null
+  }
+}
+
 /** Тариф одного вызова, или null, если цены для пары провайдер/модель нет. */
 function rateFor(provider, model, time) {
   if (provider.startsWith('deepseek')) {
@@ -910,7 +936,14 @@ const overhead = {
   },
 }
 
+const forsapiBill = await forsapiBilling()
+const forsapiJournal = byProvider.get('forsapi')
+const reconcile = forsapiBill === null || forsapiJournal === undefined
+  ? null
+  : { provider: 'forsapi', billingUsd: forsapiBill.usd, billingRequests: forsapiBill.requests, journalUsd: round(forsapiJournal.cost, 6), journalRequests: forsapiJournal.requests, diffUsd: round(forsapiBill.usd - forsapiJournal.cost, 6) }
+
 const report = {
+  reconciliation: reconcile,
   version: 1,
   generatedAt: new Date().toISOString(),
   days,
