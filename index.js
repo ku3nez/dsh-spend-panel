@@ -24,10 +24,24 @@ const ALLOWED_DAYS = new Set([0, 7, 30, 90])
 
 const run = promisify(execFile)
 
-export const inject = ['webServer']
+/** Resolve provider keys through the Host credential seam; unconfigured refs are simply omitted. */
+async function resolveProviderEnv(credentials) {
+  const env = {}
+  for (const ref of PROVIDER_REFS) {
+    const hit = await credentials.resolve(ref).catch(() => undefined)
+    if (hit?.value) env[ref] = hit.value
+  }
+  return env
+}
+
+export const inject = ['webServer', 'credentials']
+
+/** Provider keys the analyzer needs; resolved per run from ctx.credentials, never stored or returned. */
+const PROVIDER_REFS = ['TOKENHARBOR_API_KEY', 'TOKENHARBOR_FREE_API_KEY']
 
 export function apply(ctx) {
   const webServer = ctx.webServer
+  const credentials = ctx.credentials
   /** key -> { report, at } */
   const cache = new Map()
   /** key -> Promise; one analyzer process per filter combination at a time. */
@@ -39,11 +53,14 @@ export function apply(ctx) {
     const running = pending.get(key)
     if (running !== undefined) return running
 
-    const job = run(process.execPath, [ANALYZER, '--json', ...args], {
-      timeout: TIMEOUT_MS,
-      maxBuffer: MAX_BUFFER,
-      env: { ...process.env, DSH_HOME: process.env.DSH_HOME ?? '/data/.dsh' },
-    })
+    const job = resolveProviderEnv(credentials)
+      .then((secretEnv) =>
+        run(process.execPath, [ANALYZER, '--json', ...args], {
+          timeout: TIMEOUT_MS,
+          maxBuffer: MAX_BUFFER,
+          env: { ...process.env, ...secretEnv, DSH_HOME: process.env.DSH_HOME ?? '/data/.dsh' },
+        }),
+      )
       .then(({ stdout }) => {
         const report = JSON.parse(stdout)
         if (report === null || typeof report !== 'object' || report.totals === undefined) {
