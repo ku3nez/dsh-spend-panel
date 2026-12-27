@@ -17,7 +17,8 @@ import { join } from 'node:path'
 const ENDPOINT = '/plugins/spend-panel/data'
 /** The single source of truth for prices and log parsing. */
 const ANALYZER = process.env.SPEND_ANALYZER ?? fileURLToPath(new URL('./analyzer/spend.mjs', import.meta.url))
-/** The page polls once a minute; ?refresh=1 bypasses the cache. */
+/** Maximum distinct filter combinations kept in memory (LRU). */
+const MAX_CACHE = 32
 const CACHE_MS = 60_000
 const TIMEOUT_MS = 45_000
 /** The JSON report is ~75 KB; the cap leaves room for future detail. */
@@ -54,11 +55,24 @@ export function apply(ctx) {
   /** key -> Promise; one analyzer process per filter combination at a time. */
   const pending = new Map()
 
-  const collect = (key, args) => {
+  const touchCache = (key, entry) => {
+    cache.delete(key)
+    cache.set(key, entry)
+    const now = Date.now()
+    for (const [k, v] of cache) {
+      if (cache.size <= MAX_CACHE && now - v.at < CACHE_MS) break
+      cache.delete(k)
+    }
+  }
+
+  const collect = (key, args, force = false) => {
+    if (force) cache.delete(key)
     const hit = cache.get(key)
     if (hit !== undefined && Date.now() - hit.at < CACHE_MS) return Promise.resolve({ report: hit.report, cached: true })
-    const running = pending.get(key)
-    if (running !== undefined) return running
+    if (!force) {
+      const running = pending.get(key)
+      if (running !== undefined) return running
+    }
 
     const job = resolveProviderEnv(credentials)
       .then((secretEnv) =>
@@ -73,11 +87,11 @@ export function apply(ctx) {
         if (report === null || typeof report !== 'object' || report.totals === undefined) {
           throw new Error('unexpected analyzer output')
         }
-        cache.set(key, { report, at: Date.now() })
+        touchCache(key, { report, at: Date.now() })
         return { report, cached: false }
       })
       .finally(() => {
-        pending.delete(key)
+        if (pending.get(key) === job) pending.delete(key)
       })
     pending.set(key, job)
     return job
@@ -123,12 +137,7 @@ export function apply(ctx) {
       if (model !== undefined) args.push('--model', model)
       const key = `${days}|${project ?? ''}|${model ?? ''}`
       const force = url.searchParams.get('refresh') === '1'
-      const work = force ? evict(key).then(() => collect(key, args)) : collect(key, args)
-
-      function evict(k) {
-        cache.delete(k)
-        return Promise.resolve()
-      }
+      const work = collect(key, args, force)
 
       work.then(
         ({ report, cached }) => {

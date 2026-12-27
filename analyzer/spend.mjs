@@ -24,23 +24,46 @@ const PEAK_HOURS = PRICES.deepseek.peakHours
 const GOOGLE = PRICES.google.models
 
 
-/** Тариф 4sapi в $ за 1M: quota(p,c,cr) линейна внутри тарифа, поэтому берём единичные векторы. */
-function forsapiRate(model, expr, time) {
-  const hour = new Date(time + 8 * 3600e3).getUTCHours()
-  const key = `${model}|${hour}`
-  const cached = forsapiRates.get(key)
-  if (cached) return cached
-  const fn = parseBillingExpr(expr)
-  const k = forsapi.groupRatio / 2 / forsapi.quotaPerUsd * 1e6
-  const at = (vars) => fn({ hour, ...vars }).value
-  const rate = {
-    input: at({ p: 1, c: 0, cr: 0 }) * k,
-    output: at({ p: 0, c: 1, cr: 0 }) * k,
-    cacheRead: at({ p: 0, c: 0, cr: 1 }) * k,
-    cacheWrite: 0,
+/** Кэш скомпилированных выражений billing_expr (null — неподдерживаемое выражение). */
+const forsapiCompiled = new Map()
+function compileForsapiExpr(model, expr) {
+  if (forsapiCompiled.has(model)) return forsapiCompiled.get(model)
+  let fn = null
+  try {
+    fn = parseBillingExpr(expr)
+  } catch {
+    fn = null
   }
-  forsapiRates.set(key, rate)
-  return rate
+  forsapiCompiled.set(model, fn)
+  return fn
+}
+
+/** Компонентная стоимость вызова 4sapi напрямую через billing_expr с учётом workday/hour/len/cc. */
+function forsapiCallBreakdown(model, expr, time, usage) {
+  const fn = compileForsapiExpr(model, expr)
+  if (fn === null) return null
+  const shanghai = new Date(time + 8 * 3600e3)
+  const hour = shanghai.getUTCHours()
+  const day = shanghai.getUTCDay()
+  const workday = day >= 1 && day <= 5
+  const p = usage.inputTokens || 0
+  const c = usage.outputTokens || 0
+  const cr = usage.cacheReadTokens || 0
+  const cc = usage.cacheWriteTokens || 0
+  const len = p + cr
+  const k = forsapi.groupRatio / 2 / forsapi.quotaPerUsd
+  try {
+    const evalAt = (vars) => fn({ hour, workday, len, ...vars }).value * k
+    const input = p > 0 ? evalAt({ p, c: 0, cr: 0, cc: 0 }) : 0
+    const output = c > 0 ? evalAt({ p: 0, c, cr: 0, cc: 0 }) : 0
+    const cacheRead = cr > 0 ? evalAt({ p: 0, c: 0, cr, cc: 0 }) : 0
+    const cacheWrite = cc > 0 ? evalAt({ p: 0, c: 0, cr: 0, cc }) : 0
+    const total = evalAt({ p, c, cr, cc })
+    if (!Number.isFinite(total) || total < 0) return null
+    return { input, output, cacheRead, cacheWrite, total }
+  } catch {
+    return null
+  }
 }
 
 function isPeak(time) {
@@ -56,20 +79,22 @@ function secret(name) {
   return process.env[name] || undefined
 }
 
-/** Цены TokenHarbor из каталога /v1/models, кэш на сутки. */
+/** Цены TokenHarbor из каталога /v1/models, кэш на сутки (при сбое сети — fallback на старый кэш). */
 async function tokenharborCatalog() {
+  let stale = null
   try {
     const info = statSync(CATALOG)
-    if (Date.now() - info.mtimeMs < CATALOG_TTL) return JSON.parse(readFileSync(CATALOG, 'utf8'))
+    stale = JSON.parse(readFileSync(CATALOG, 'utf8'))
+    if (Date.now() - info.mtimeMs < CATALOG_TTL) return stale
   } catch {}
   const key = secret('TOKENHARBOR_API_KEY') ?? secret('TOKENHARBOR_FREE_API_KEY')
-  if (key === undefined) return null
+  if (key === undefined) return stale
   try {
     const response = await fetch('https://tokenharbor.ai/v1/models', {
       headers: { authorization: `Bearer ${key}`, accept: 'application/json' },
       signal: AbortSignal.timeout(10_000),
     })
-    if (!response.ok) return null
+    if (!response.ok) return stale
     const payload = await response.json()
     const table = {}
     for (const model of payload.data ?? []) {
@@ -93,22 +118,24 @@ async function tokenharborCatalog() {
     writeFileSync(CATALOG, JSON.stringify(table))
     return table
   } catch {
-    return null
+    return stale
   }
 }
 
 const catalog = await tokenharborCatalog()
 
-/** Тарифы 4sapi из публичного /api/pricing: billing_expr и group_ratio, кэш на сутки. */
+/** Тарифы 4sapi из публичного /api/pricing: billing_expr и group_ratio, кэш на сутки (с fallback на старый кэш). */
 async function forsapiCatalog() {
   const CACHE = join(HOME, 'cache', 'spend-forsapi-prices.json')
+  let stale = null
   try {
     const info = statSync(CACHE)
-    if (Date.now() - info.mtimeMs < CATALOG_TTL) return JSON.parse(readFileSync(CACHE, 'utf8'))
+    stale = JSON.parse(readFileSync(CACHE, 'utf8'))
+    if (Date.now() - info.mtimeMs < CATALOG_TTL) return stale
   } catch {}
   try {
     const response = await fetch('https://4sapi.org/api/pricing', { signal: AbortSignal.timeout(10_000) })
-    if (!response.ok) return null
+    if (!response.ok) return stale
     const payload = await response.json()
     const groupRatio = payload.group_ratio?.deepseek ?? 1
     const table = { groupRatio, quotaPerUsd: 500000, models: {} }
@@ -120,11 +147,10 @@ async function forsapiCatalog() {
     writeFileSync(CACHE, JSON.stringify(table))
     return table
   } catch {
-    return null
+    return stale
   }
 }
 const forsapi = await forsapiCatalog()
-const forsapiRates = new Map()
 
 /** Сверка с биллингом 4sapi: журнал сессий против /api/log/self (quota / 500000). Без токена — null. */
 /** Баланс DeepSeek по ключу (публичный /user/balance). История списаний API не отдаёт, поэтому
@@ -172,74 +198,92 @@ async function forsapiBilling() {
   }
 }
 
-/** Тариф одного вызова, или null, если цены для пары провайдер/модель нет. */
-function rateFor(provider, model, time) {
-  if (provider.startsWith('deepseek')) {
-    const entry = DEEPSEEK[model] ?? DEEPSEEK[DEFAULT_MODEL]
-    return isPeak(time) ? entry.peak : entry.offPeak
-  }
-  if (provider.startsWith('tokenharbor')) {
-    if (model?.endsWith(':free')) return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
-    return catalog?.[model] ?? null
-  }
-  if (provider === 'google') return GOOGLE[model] ?? null
+/** Стоимость одного вызова по компонентам (или null, если цены для пары провайдер/модель нет). */
+function costBreakdown(provider, model, time, usage) {
   if (provider === 'forsapi') {
     const expr = forsapi?.models?.[model]
     if (expr === undefined) return null
-    return forsapiRate(model, expr, time)
+    return forsapiCallBreakdown(model, expr, time, usage)
   }
-  return null
-}
-
-function callCost(rate, usage) {
+  let rate = null
+  if (provider.startsWith('deepseek')) {
+    const entry = DEEPSEEK[model]
+    if (entry !== undefined) rate = isPeak(time) ? entry.peak : entry.offPeak
+  } else if (provider.startsWith('tokenharbor')) {
+    if (model?.endsWith(':free')) rate = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+    else rate = catalog?.[model] ?? null
+  } else if (provider === 'google') {
+    rate = GOOGLE[model] ?? null
+  }
+  if (rate === null) return null
   const prompt = (usage.inputTokens || 0) + (usage.cacheReadTokens || 0)
   const price = rate.longContext && prompt > rate.longContext.over ? rate.longContext : rate
-  return (
-    ((usage.inputTokens || 0) * price.input +
-      (usage.outputTokens || 0) * price.output +
-      (usage.cacheReadTokens || 0) * price.cacheRead +
-      (usage.cacheWriteTokens || 0) * (price.cacheWrite ?? 0)) /
-    1e6
-  )
+  const input = ((usage.inputTokens || 0) * price.input) / 1e6
+  const output = ((usage.outputTokens || 0) * price.output) / 1e6
+  const cacheRead = ((usage.cacheReadTokens || 0) * price.cacheRead) / 1e6
+  const cacheWrite = ((usage.cacheWriteTokens || 0) * (price.cacheWrite ?? 0)) / 1e6
+  return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite }
 }
 
-const days = (() => {
-  const i = process.argv.indexOf('--days')
-  return i > -1 ? Number(process.argv[i + 1]) : 0
+const cli = (() => {
+  let days = 0
+  let by = ''
+  let topN = 10
+  let jsonOut = false
+  let detail = false
+  let reconcileFlag = false
+  let projectFilter
+  let modelFilter
+  const argv = process.argv.slice(2)
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i]
+    if (a === '--days' && i + 1 < argv.length) { days = Number(argv[++i]) || 0; continue }
+    if (a === '--by' && i + 1 < argv.length) { by = argv[++i]; continue }
+    if (a === '--top' && i + 1 < argv.length) { topN = Number(argv[++i]) || 10; continue }
+    if (a === '--project' && i + 1 < argv.length) { projectFilter = argv[++i]; continue }
+    if (a === '--model' && i + 1 < argv.length) { modelFilter = argv[++i]; continue }
+    if (a === '--json') { jsonOut = true; continue }
+    if (a === '--detail') { detail = true; continue }
+    if (a === '--reconcile') { reconcileFlag = true; continue }
+  }
+  return { days, by, topN, jsonOut, detail, reconcileFlag, projectFilter, modelFilter }
 })()
-const by = (() => {
-  const i = process.argv.indexOf('--by')
-  return i > -1 ? process.argv[i + 1] : ''
-})()
-const topN = (() => {
-  const i = process.argv.indexOf('--top')
-  return i > -1 ? Number(process.argv[i + 1]) : 10
-})()
-const argValue = (name) => {
-  const i = process.argv.indexOf(name)
-  return i > -1 ? process.argv[i + 1] : undefined
-}
-const jsonOut = process.argv.includes('--json')
-const projectFilter = argValue('--project')
-const modelFilter = argValue('--model')
+const { days, by, topN, jsonOut, detail, reconcileFlag, projectFilter, modelFilter } = cli
+const cutoff = days > 0 ? Date.now() - days * 864e5 : 0
 // In --json mode the text report is suppressed; only the JSON document goes out.
 const log = jsonOut ? () => {} : console.log
 
 function readEvents(file) {
   const buf = readFileSync(file)
-  const M = [0x28, 0xb5, 0x2f, 0xfd]
-  const idx = []
-  for (let i = 0; i < buf.length - 3; i++) {
-    if (buf[i] === M[0] && buf[i + 1] === M[1] && buf[i + 2] === M[2] && buf[i + 3] === M[3]) idx.push(i)
+  // Native Node zstd handles concatenated frames directly without risking
+  // false splits on magic bytes inside compressed payloads.
+  try {
+    const text = zstdDecompressSync(buf).toString('utf8')
+    const out = []
+    for (const line of text.split('\n')) {
+      if (!line) continue
+      try { out.push(JSON.parse(line)) } catch {}
+    }
+    return out
+  } catch {
+    // Fallback for sessions with an incomplete trailing frame.
+    const M = [0x28, 0xb5, 0x2f, 0xfd]
+    const idx = []
+    for (let i = 0; i < buf.length - 3; i++) {
+      if (buf[i] === M[0] && buf[i + 1] === M[1] && buf[i + 2] === M[2] && buf[i + 3] === M[3]) idx.push(i)
+    }
+    const out = []
+    for (let k = 0; k < idx.length; k++) {
+      try {
+        const text = zstdDecompressSync(buf.subarray(idx[k], k + 1 < idx.length ? idx[k + 1] : buf.length)).toString('utf8')
+        for (const line of text.split('\n')) {
+          if (!line) continue
+          try { out.push(JSON.parse(line)) } catch {}
+        }
+      } catch {}
+    }
+    return out
   }
-  const out = []
-  for (let k = 0; k < idx.length; k++) {
-    try {
-      const text = zstdDecompressSync(buf.subarray(idx[k], k + 1 < idx.length ? idx[k + 1] : buf.length)).toString('utf8')
-      for (const line of text.split('\n')) if (line) out.push(JSON.parse(line))
-    } catch {}
-  }
-  return out
 }
 
 const byProvider = new Map()
@@ -247,17 +291,17 @@ const rows = []
 const allTurns = []
 const sessionMeta = []
 const byModel = new Map()
-const detail = process.argv.includes('--detail')
 for (const ws of existsSync(ROOT) ? readdirSync(ROOT) : []) {
   const wsDir = join(ROOT, ws)
   if (!statSync(wsDir).isDirectory()) continue
   for (const ses of readdirSync(wsDir)) {
     const file = join(wsDir, ses, 'session.v4.jsonl.zstd')
     if (!existsSync(file)) continue
+    if (cutoff > 0 && statSync(file).mtimeMs < cutoff - 864e5) continue
     const wsName = ws.replace(/^--|--$/g, '').replaceAll('--', '/').replace(/~([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
     if (projectFilter !== undefined && wsName !== projectFilter) continue
     const events = readEvents(file)
-    const allMsgs = events.filter((e) => e.type === 'assistant/message' && e.data?.usage)
+    const allMsgs = events.filter((e) => e.type === 'assistant/message' && e.data?.usage && (cutoff === 0 || e.time >= cutoff))
     const keyOf = (m) => {
       const source = m.data.message?.source ?? {}
       return `${source.provider ?? '?'}/${source.model ?? '?'}`
@@ -265,9 +309,8 @@ for (const ws of existsSync(ROOT) ? readdirSync(ROOT) : []) {
     const msgs = modelFilter === undefined ? allMsgs : allMsgs.filter((m) => keyOf(m) === modelFilter)
     if (!msgs.length) continue
     const last = new Date(msgs[msgs.length - 1].time)
-    if (days > 0 && Date.now() - last.getTime() > days * 864e5) continue
-    // With a model filter only the turns that called that model contribute.
-    const matchingTurns = modelFilter === undefined ? null : new Set(msgs.map((m) => m.data.turn))
+    // Filter turns strictly to turns that contain at least one message inside the active period/model filter.
+    const matchingTurns = cutoff === 0 && modelFilter === undefined ? null : new Set(msgs.map((m) => m.data.turn))
     // --- разбивка по ходам: инструменты, стоимость, запрос пользователя ---
     const textOf = (data) => (data?.content ?? []).map((c) => c?.text ?? '').join('')
     const resultChars = new Map()
@@ -285,9 +328,9 @@ for (const ws of existsSync(ROOT) ? readdirSync(ROOT) : []) {
     const headerEvent = events.find((e) => e.type === 'request/header')
     const headerTools = headerEvent?.data?.header?.tools ?? []
     const toolsChars = JSON.stringify(headerTools).length
-    const compactionCount = events.filter((e) => e.type === 'compaction/start').length
-    const imageCalls = events.filter((e) => e.type === 'tool/call' && /image/.test(e.data?.name ?? '')).length
-    const genCalls = events.filter((e) => e.type === 'tool/call' && /^(generate_image|generate_images|edit_image)$/.test(e.data?.name ?? '')).length
+    const compactionCount = events.filter((e) => e.type === 'compaction/start' && (cutoff === 0 || e.time >= cutoff)).length
+    const imageCalls = events.filter((e) => e.type === 'tool/call' && (cutoff === 0 || e.time >= cutoff) && /image/.test(e.data?.name ?? '')).length
+    const genCalls = events.filter((e) => e.type === 'tool/call' && (cutoff === 0 || e.time >= cutoff) && /^(generate_image|generate_images|edit_image)$/.test(e.data?.name ?? '')).length
     const turnAgg = new Map()
     const ensureTurn = (turn) => {
       let agg = turnAgg.get(turn)
@@ -315,7 +358,7 @@ for (const ws of existsSync(ROOT) ? readdirSync(ROOT) : []) {
       const agg = ensureTurn(m.data.turn)
       const usage = m.data.usage
       const source = m.data.message?.source ?? {}
-      const rate = rateFor(source.provider ?? '?', source.model, m.time)
+      const bd = costBreakdown(source.provider ?? '?', source.model, m.time, usage)
       agg.requests += 1
       agg.time = Math.max(agg.time, m.time)
       agg.tokens += (usage.inputTokens || 0) + (usage.outputTokens || 0) + (usage.cacheReadTokens || 0) + (usage.cacheWriteTokens || 0)
@@ -328,16 +371,13 @@ for (const ws of existsSync(ROOT) ? readdirSync(ROOT) : []) {
       turnModel.requests += 1
       turnModel.tokens += (usage.inputTokens || 0) + (usage.outputTokens || 0) + (usage.cacheReadTokens || 0) + (usage.cacheWriteTokens || 0)
       agg.models.set(modelKey, turnModel)
-      if (rate !== null) {
-        const prompt = (usage.inputTokens || 0) + (usage.cacheReadTokens || 0)
-        const price = rate.longContext && prompt > rate.longContext.over ? rate.longContext : rate
-        agg.parts.input += ((usage.inputTokens || 0) * price.input) / 1e6
-        agg.parts.output += ((usage.outputTokens || 0) * price.output) / 1e6
-        agg.parts.cacheRead += ((usage.cacheReadTokens || 0) * price.cacheRead) / 1e6
-        agg.parts.cacheWrite += ((usage.cacheWriteTokens || 0) * (price.cacheWrite ?? 0)) / 1e6
-        const value = callCost(rate, usage)
-        agg.cost += value
-        turnModel.cost += value
+      if (bd !== null) {
+        agg.parts.input += bd.input
+        agg.parts.output += bd.output
+        agg.parts.cacheRead += bd.cacheRead
+        agg.parts.cacheWrite += bd.cacheWrite
+        agg.cost += bd.total
+        turnModel.cost += bd.total
       }
     }
     const t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
@@ -354,8 +394,8 @@ for (const ws of existsSync(ROOT) ? readdirSync(ROOT) : []) {
       t.output += usage.outputTokens || 0
       t.cacheRead += usage.cacheReadTokens || 0
       t.cacheWrite += usage.cacheWriteTokens || 0
-      const rate = rateFor(provider, source.model, m.time)
-      const value = rate === null ? null : callCost(rate, usage)
+      const bd = costBreakdown(provider, source.model, m.time, usage)
+      const value = bd === null ? null : bd.total
       const agg = byProvider.get(provider) ?? { requests: 0, tokens: 0, cost: 0, unpriced: 0 }
       agg.requests += 1
       agg.tokens += billed
@@ -929,9 +969,12 @@ const overhead = {
   },
 }
 
-const forsapiBill = await forsapiBilling()
+// External billing reconciliation runs only on explicit --reconcile (and only for unfiltered all-time runs,
+// since provider billing endpoints report all-time totals and up to 50 sequential pages).
+const shouldReconcile = reconcileFlag && days === 0 && projectFilter === undefined && modelFilter === undefined
+const forsapiBill = shouldReconcile ? await forsapiBilling() : null
 const forsapiJournal = byProvider.get('forsapi')
-const deepseekBill = await deepseekBalance()
+const deepseekBill = shouldReconcile ? await deepseekBalance() : null
 const deepseekJournal = [...byProvider].filter(([id]) => id.startsWith('deepseek')).reduce((sum, [, a]) => sum + a.cost, 0)
 const deepseekRecon = deepseekBill === null ? null : { provider: 'deepseek', balanceUsd: round(deepseekBill.usd, 6), journalUsd: round(deepseekJournal, 6), note: 'Баланс — снимок на момент запроса; история списаний API не отдаёт.' }
 const reconcile = forsapiBill === null || forsapiJournal === undefined

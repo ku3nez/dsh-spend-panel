@@ -1,15 +1,23 @@
 // Разбор billing_expr из /api/pricing (new-api, tiered_expr) без eval.
-// Поддерживает: hour("Asia/Shanghai") сравнения, && и ||, ?: , tier("имя", выражение),
-// переменные p (вход без кэша), c (выход), cr (кэш-чтение), числа и + - * /, скобки.
-// Возвращает функцию (hour, p, c, cr) -> { value, tier }, где value — в quota.
+// Поддерживает: hour("Asia/Shanghai"), workday("Asia/Shanghai"), сравнения,
+// !, &&, ||, ?:, tier("имя", выражение), переменные p (вход без кэша),
+// c (выход), cr (кэш-чтение), cc (кэш-запись), len (длина промпта),
+// числа, + - * /, скобки и блочные комментарии /* ... */.
+// Возвращает функцию ({ hour, workday, p, c, cr, cc, len }) -> { value, tier }, где value — в quota.
 
-const TOKEN = /\s*(hour\(\s*"[^"]*"\s*\)|tier|"[^"]*"|>=|<=|==|!=|&&|\|\||[0-9]+(?:\.[0-9]+)?|[pcr]{1,2}\b|[-+*/()?:,<>])/y
+const TOKEN = /\s*(hour\(\s*"[^"]*"\s*\)|workday\(\s*"[^"]*"\s*\)|tier|"[^"]*"|>=|<=|==|!=|&&|\|\||[0-9]+(?:\.[0-9]+)?|(?:len|cr|cc|p|c)\b|[-+*/()?:,<>!])/y
 
 function tokenize(src) {
   const out = []
   let i = 0
   while (i < src.length) {
     if (/\s/.test(src[i])) { i++; continue }
+    if (src[i] === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2)
+      if (end === -1) throw new Error('billing_expr: unterminated comment')
+      i = end + 2
+      continue
+    }
     TOKEN.lastIndex = i
     const m = TOKEN.exec(src)
     if (!m) throw new Error(`billing_expr: unexpected "${src.slice(i, i + 12)}"`)
@@ -26,7 +34,7 @@ export function parseBillingExpr(src) {
   const next = () => toks[pos++]
   const expect = (t) => { if (next() !== t) throw new Error(`billing_expr: expected ${t}`) }
 
-  // Узлы: ['num',v] ['var',n] ['hour'] ['tier',name,node] ['bin',op,a,b] ['cond',c,t,f] ['cmp',op,a,b] ['and'|'or',a,b]
+  // Узлы: ['num',v] ['var',n] ['hour'] ['workday'] ['tier',name,node] ['not',a] ['bin',op,a,b] ['cond',c,t,f] ['cmp',op,a,b] ['and'|'or',a,b]
   function ternary() {
     const c = orExpr()
     if (peek() === '?') {
@@ -66,6 +74,7 @@ export function parseBillingExpr(src) {
   }
   function unary() {
     if (peek() === '-') { next(); return ['bin', '-', ['num', 0], unary()] }
+    if (peek() === '!') { next(); return ['not', unary()] }
     return primary()
   }
   function primary() {
@@ -75,8 +84,12 @@ export function parseBillingExpr(src) {
       if (!/"Asia\/Shanghai"/.test(t)) throw new Error('billing_expr: only Asia/Shanghai hour() supported')
       return ['hour']
     }
+    if (/^workday\(/.test(t)) {
+      if (!/"Asia\/Shanghai"/.test(t)) throw new Error('billing_expr: only Asia/Shanghai workday() supported')
+      return ['workday']
+    }
     if (/^[0-9]/.test(t)) return ['num', Number(t)]
-    if (t === 'p' || t === 'c' || t === 'cr') return ['var', t]
+    if (t === 'p' || t === 'c' || t === 'cr' || t === 'cc' || t === 'len') return ['var', t]
     if (t === '(') { const e = ternary(); expect(')'); return e }
     if (t === 'tier') {
       expect('(')
@@ -93,13 +106,16 @@ export function parseBillingExpr(src) {
   const tree = ternary()
   if (pos !== toks.length) throw new Error('billing_expr: trailing tokens')
 
-  return function evaluate({ hour, p, c, cr }) {
+  return function evaluate({ hour, workday = true, p = 0, c = 0, cr = 0, cc = 0, len } = {}) {
+    const vars = { p, c, cr, cc, len: len ?? (p + cr) }
     let tierName = ''
     const ev = (n) => {
       switch (n[0]) {
         case 'num': return n[1]
-        case 'var': return { p, c, cr }[n[1]]
+        case 'var': return vars[n[1]]
         case 'hour': return hour
+        case 'workday': return Boolean(workday)
+        case 'not': return !ev(n[1])
         case 'tier': { tierName = n[1]; return ev(n[2]) }
         case 'bin': {
           const a = ev(n[2]), b = ev(n[3])
