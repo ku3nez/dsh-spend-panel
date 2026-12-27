@@ -1,9 +1,13 @@
 {
   "name": "dsh-spend-panel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Spend analytics for DeepSeek Harness: sessions, models, projects, operations and overhead in USD, localized in Russian, English and Chinese.",
   "license": "MIT",
+  "engines": {
+    "dsh": "^0.3.0-rc.1",
+    "node": "^24.22.3 || >=26.13.1"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -21,7 +25,9 @@
     "README.md",
     "scripts/check.sh",
     "analyzer/spend.mjs",
-    "analyzer/billing-expr.mjs"
+    "analyzer/billing-expr.mjs",
+    "analyzer/prices/deepseek-google.json",
+    "analyzer/test/billing-expr.test.mjs"
   ],
   "dsh": {
     "bundle": {

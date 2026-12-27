@@ -10,27 +10,27 @@ client.js (React, client module)
         ↓ fetch, same-origin cookie
 GET /plugins/spend-panel/data
         ↓ validate → cache/pending → execFile
-/data/.dsh/bin/spend.mjs --json --days … [--project …] [--model …]
+analyzer/spend.mjs --json --days … [--project …] [--model …]
         ↓ JSON-агрегаты
 ```
 
 ## Хост-часть (`index.js`)
 
 - Маршрут: `kind: 'exact'`, путь `/plugins/spend-panel/data`.
-- Авторизация: `ctx.get('connection').requestRejection({ headers })` — та же проверка
-  cookie/Host/Origin, что у API-моста. Нет соединения — 404; отказ — его код (обычно 401/403), иначе 403.
+- Авторизация: в DSH 0.3.0 `webServer` допускает запрос сам (`WebRoute.auth` по умолчанию
+  `required`, проверка cookie + Host/Origin). Неавторизованный клиент получает 401/403.
 - Методы: `GET` и `HEAD`; остальные — 405 с `Allow`.
 - Параметры:
   - `days` — только `0 | 7 | 30 | 90` (0 = всё время);
   - `project` — имя папки проекта из журнала;
   - `model` — ключ `provider/model`;
-  - `refresh=1` — удалить запись кэша и посчитать заново.
+  - `refresh=1` — обойти кэш и запустить свежий пересчёт.
 - Валидация фильтров: строка до 400 символов, без управляющих символов. Пустая строка =
   фильтр не задан. Неверные значения — 400 `bad-period` / `bad-filter`.
 - Запуск: `execFile(process.execPath, [ANALYZER, '--json', …])`, без shell. Таймаут 45 с,
-  буфер 32 МБ, `DSH_HOME` пробрасывается.
-- Кэш: `Map` по ключу `days|project|model`, TTL 60 с. Параллельные запросы одной комбинации
-  ждут один процесс (`pending`), а не запускают несколько.
+  буфер 32 МБ, `DSH_HOME` и ключи провайдеров из `ctx.credentials` пробрасываются в env.
+- Кэш: LRU `Map` до 32 записей по ключу `days|project|model`, TTL 60 с. Параллельные запросы
+  одной комбинации ждут один процесс (`pending`), а не запускают несколько.
 - Ошибка анализатора — 502 `spend-unavailable` без stderr: в нём могут быть локальные пути.
 - В ответ добавляется `meta: { servedAt, cached }`. Тело — только агрегаты.
 
